@@ -24,9 +24,10 @@ It's submitted as a GitHub issue under your own account, so your GitHub username
 
 ## What you need
 
-- Home Assistant with an administrator account.
-- **ZHA:** [zha-toolkit](https://github.com/mdeweerd/zha-toolkit), installed from HACS. It's what asks the device.
-- **Zigbee2MQTT:** connected to Home Assistant through Home Assistant's MQTT integration. Nothing else to install.
+Home Assistant with an administrator account, and **one** of these, depending on which you use for Zigbee:
+
+- **If you use ZHA:** [zha-toolkit](https://github.com/mdeweerd/zha-toolkit), installed from HACS. It's what asks the device.
+- **If you use Zigbee2MQTT:** Zigbee2MQTT connected to Home Assistant through Home Assistant's MQTT integration. Nothing else to install.
 
 ## Install
 
