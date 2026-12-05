@@ -4,7 +4,7 @@ Help the next person know what a Zigbee device really does before they buy it.
 
 This small card for Home Assistant checks what your Zigbee devices support (their clusters, attributes and, where your system can ask, their commands) and shares it with the [Zigbee Capabilities Database](https://zigbee.solgaard.uk). It works with **ZHA** and **Zigbee2MQTT**.
 
-> **Beta.** Tell me what works and what doesn't in [Issues](https://github.com/hsolgaard/zigbee-capabilities-scanner/issues).
+> Tell me what works and what doesn't in [Issues](https://github.com/hsolgaard/zigbee-capabilities-scanner/issues).
 
 ## What it does
 
