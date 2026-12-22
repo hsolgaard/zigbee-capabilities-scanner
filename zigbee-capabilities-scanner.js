@@ -5,7 +5,7 @@
  * Works with ZHA (needs zha-toolkit) or Zigbee2MQTT (through Home Assistant's MQTT integration).
  * Dashboard YAML: `type: custom:zigbee-capabilities-scanner-card`
  *
- * Version: 1.19.0
+ * Version: 1.20.2
  *
  * Copyright (C) 2026 Hans Solgaard
  * SPDX-License-Identifier: AGPL-3.0-only
@@ -100,7 +100,7 @@
     const has = systemsPresent(hass);
     return has.zha && has.zigbee2mqtt;
   }
-  var CARD_VERSION = "1.19.0";
+  var CARD_VERSION = "1.20.2";
   var BUILD_TAG = true ? "" : "";
   var GUIDE_URL = ZIGBEE_SYSTEM === "zigbee2mqtt" ? "https://lab.solgaard.uk/zigbee-network-manager/" : "https://lab.solgaard.uk/zha-bindings-manager/";
   var CHANGELOG_URL = "https://github.com/hsolgaard/zha-bindings-manager/blob/main/CHANGELOG.md";
@@ -5004,6 +5004,7 @@ The data below is compressed so it fits in a link. It's exactly what was reviewe
   <div id="view-groups" class="view"></div>
   <div id="view-devices" class="view">
     <div id="ota-banner" class="stale-banner ota-banner" style="display:none"></div>
+    <div id="help-banner" class="stale-banner help-banner" style="display:none"></div>
     <div class="devices-toolbar">
       <span class="muted" id="devices-count"></span>
       <span class="spacer"></span>
@@ -6296,6 +6297,16 @@ a.fw-tag { text-decoration:none; }
 /* 1.12.0: re-paired devices, lost rows, configuration backups, update servers */
 .repaired-row { border-bottom: 1px solid var(--divider-color, #e0e0e0); padding-bottom: 6px; margin-bottom: 6px; }
 .ota-banner { background: rgba(255,152,0,0.14); }
+/* 1.20.0: help the community */
+.help-banner { background: rgba(3,169,244,0.10); }
+.help-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.help-row .help-summary { flex:1; min-width:200px; font-weight:500; }
+.help-list { list-style:none; padding:0; margin:6px 0 0; }
+.help-list > li { padding:8px 0; border-top:1px solid var(--divider-color, #e0e0e0); }
+.help-list .help-q { font-weight:500; }
+.help-list .help-why { font-size:0.9em; margin:2px 0; }
+.help-list .help-actions { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
+.help-level { font-size:0.85em; color: var(--secondary-text-color); margin:10px 0 0; font-weight:500; }
 .ota-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .ota-row .ota-summary { flex:1; min-width: 200px; font-weight:500; }
 .ota-details p { margin: 8px 0 6px; }
@@ -6805,6 +6816,19 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
 }
 `;
 
+  // src/binding-purpose.js
+  var CONTROL_CLUSTERS = /* @__PURE__ */ new Set([5, 6, 8, 257, 258, 513, 514, 768]);
+  var TECHNICAL_CLUSTERS = /* @__PURE__ */ new Set([0, 1, 3, 4, 10, 25, 32, 33, 4096]);
+  var num = (c) => typeof c === "number" ? c : parseInt(String(c), 16);
+  function purposeOf(clusters) {
+    const cs = (clusters || []).map(num).filter((n) => !Number.isNaN(n));
+    if (!cs.length) return "control";
+    if (cs.some((c) => CONTROL_CLUSTERS.has(c))) return "control";
+    if (cs.every((c) => TECHNICAL_CLUSTERS.has(c))) return "technical";
+    return "other";
+  }
+  var noControlFunction = (clusters) => purposeOf(clusters) !== "control";
+
   // src/binding-share.js
   var WORKS = ["yes", "some", "no", "not_sure"];
   var WORKS_TEXT = { yes: "Works", some: "Some of the time", no: "Doesn't work", not_sure: "Not sure", withdrawn: "Removed" };
@@ -6935,7 +6959,8 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       source: { ...end(item.source, item.sourceFw, item.sourceSetup), endpoint: u.sourceEndpoint },
       clusters: u.clusters.map(hex3),
       accepted: item.accepted === "refused" ? "refused" : "accepted",
-      works: item.accepted === "refused" ? null : WORKS.includes(item.works) ? item.works : "not_sure",
+      // No answer for a technical binding (Identify and similar, 1.20.1): there's nothing to try.
+      works: item.accepted === "refused" || noControlFunction(u.clusters) ? null : WORKS.includes(item.works) ? item.works : "not_sure",
       how: item.how === "made" ? "made" : "existing"
     };
     if (item.works === "withdrawn" && item.accepted !== "refused") {
@@ -7413,6 +7438,234 @@ a.health-chip-lost { text-decoration:none; cursor:pointer; }
       };
     }
     return { text: v, title: "" };
+  }
+
+  // src/help-community.js
+  var OPPORTUNITIES_URL = (repo) => `https://raw.githubusercontent.com/${repo}/main/data/opportunities.json`;
+  var OPPORTUNITY_PAGE = (id) => `https://zigbee.solgaard.uk/opportunity.html?id=${encodeURIComponent(id)}`;
+  var sameText = (a, b) => {
+    const n = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    return !!n(a) && n(a) === n(b);
+  };
+  var localKey = (d) => `${slugify(d.manufacturer)}/${slugify(d.model)}`;
+  var LEVELS = {
+    configured: { rank: 0, title: "You already have this binding", hint: "Check it works and share the result." },
+    own_both: { rank: 1, title: "You have both devices", hint: "A quick test would answer it." },
+    firmware: { rank: 2, title: "Your device has the firmware it needs", hint: "You could check the change on your own device." },
+    may_suit: { rank: 3, title: "Your devices may be suitable", hint: "A test may be possible: see what it needs." }
+  };
+  var same = (a, b) => String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+  function matchOpportunities(opps, devices, bindings, { dismissed = /* @__PURE__ */ new Set(), homeTag = null, sharedPairs = /* @__PURE__ */ new Set() } = {}) {
+    const byKey = /* @__PURE__ */ new Map();
+    for (const d of devices) {
+      if (!d.manufacturer || !d.model) continue;
+      const k = localKey(d);
+      if (!byKey.has(k)) byKey.set(k, []);
+      byKey.get(k).push(d);
+    }
+    const keyOfIeee = new Map(devices.map((d) => [String(d.ieee).toLowerCase(), localKey(d)]));
+    const out = [];
+    for (const o of opps || []) {
+      if (!o || dismissed.has(o.id)) continue;
+      const tags = o.evidence && o.evidence.home_tags || [];
+      if (homeTag && tags.includes(homeTag)) continue;
+      if (o.source && o.target && sharedPairs.has(`${o.source.key}|${o.target.key}|${o.mode || o.needs && o.needs.mode || ""}`)) continue;
+      if (o.status === "awaiting_firmware") continue;
+      const src = o.source && o.source.key;
+      const tgt = o.target && o.target.key;
+      const mine = (k) => byKey.get(k) || [];
+      let level = null;
+      let used = [];
+      let why = "";
+      if (src && tgt) {
+        const s = mine(src);
+        const t = mine(tgt);
+        const mode = o.mode || o.needs && o.needs.mode || null;
+        const clusters = o.needs && o.needs.clusters || o.clusters || [];
+        const have = bindings.find(
+          (b) => keyOfIeee.get(String(b.sourceIeee).toLowerCase()) === src && b.targetIeees.some((x2) => keyOfIeee.get(String(x2).toLowerCase()) === tgt) && (!mode || mode === "any" || b.mode === mode) && (!clusters.length || clusters.some((c) => Number(c) === Number(b.clusterId)))
+        );
+        if (have) {
+          const sd = s.find((d) => same(d.ieee, have.sourceIeee));
+          const td2 = t.find((d) => have.targetIeees.some((x2) => same(x2, d.ieee)));
+          level = "configured";
+          used = [sd, td2].filter(Boolean);
+          why = `${used.map((d) => d.name).join(" is bound to ")}${have.mode === "group" ? " through a group" : ""}.`;
+        } else if (s.length && t.find((d) => d !== s[0])) {
+          const td2 = t.find((d) => d !== s[0]);
+          level = "own_both";
+          used = [s[0], td2];
+          why = `You have ${s[0].name} and ${td2.name}.`;
+        }
+      } else {
+        const keys = o.devices || (src ? [src] : []);
+        const fw2 = o.needs && o.needs.firmware;
+        for (const k of keys) {
+          for (const d of mine(k)) {
+            if (fw2 && (d.firmware || []).some((f) => same(f, fw2))) {
+              level = "firmware";
+              used = [d];
+              why = `${d.name} is on firmware ${fw2}.`;
+              break;
+            }
+          }
+          if (level) break;
+        }
+        if (!level && o.category === "request") {
+          const d = keys.map(mine).flat()[0];
+          if (d) {
+            level = "may_suit";
+            used = [d];
+            why = `You have ${d.name}.`;
+          }
+        }
+      }
+      if (level) out.push({ opp: o, level, devices: used.map((d) => ({ ieee: d.ieee, name: d.name })), why });
+    }
+    return out.sort((a, b) => LEVELS[a.level].rank - LEVELS[b.level].rank || (b.opp.priority || 0) - (a.opp.priority || 0));
+  }
+  function bindingsForMatching(bindingsMap, groupMembers = () => []) {
+    const out = [];
+    for (const list2 of bindingsMap.values()) {
+      for (const b of list2 || []) {
+        if (!b || !b.sourceIeee) continue;
+        if (b.isGroup) out.push({ sourceIeee: b.sourceIeee, targetIeees: groupMembers(b.groupId), mode: "group", clusterId: b.clusterId });
+        else if (b.targetIeee) out.push({ sourceIeee: b.sourceIeee, targetIeees: [b.targetIeee], mode: "direct", clusterId: b.clusterId });
+      }
+    }
+    return out;
+  }
+  function instructionFor(m) {
+    if (m.level === "configured") {
+      const src = m.devices[0] && m.devices[0].name || "the switch";
+      return `You already have this binding. Press ${src} a few times to check it still works, then use Share result on the binding. A result that doesn't work is just as useful.`;
+    }
+    const test = m.opp && m.opp.test;
+    return test && !sameText(test, m.opp.question) ? test : "";
+  }
+  function sha256Hex(text) {
+    const K = [
+      1116352408,
+      1899447441,
+      3049323471,
+      3921009573,
+      961987163,
+      1508970993,
+      2453635748,
+      2870763221,
+      3624381080,
+      310598401,
+      607225278,
+      1426881987,
+      1925078388,
+      2162078206,
+      2614888103,
+      3248222580,
+      3835390401,
+      4022224774,
+      264347078,
+      604807628,
+      770255983,
+      1249150122,
+      1555081692,
+      1996064986,
+      2554220882,
+      2821834349,
+      2952996808,
+      3210313671,
+      3336571891,
+      3584528711,
+      113926993,
+      338241895,
+      666307205,
+      773529912,
+      1294757372,
+      1396182291,
+      1695183700,
+      1986661051,
+      2177026350,
+      2456956037,
+      2730485921,
+      2820302411,
+      3259730800,
+      3345764771,
+      3516065817,
+      3600352804,
+      4094571909,
+      275423344,
+      430227734,
+      506948616,
+      659060556,
+      883997877,
+      958139571,
+      1322822218,
+      1537002063,
+      1747873779,
+      1955562222,
+      2024104815,
+      2227730452,
+      2361852424,
+      2428436474,
+      2756734187,
+      3204031479,
+      3329325298
+    ];
+    const bytes = Array.from(new TextEncoder().encode(String(text)));
+    const bitLen = bytes.length * 8;
+    bytes.push(128);
+    while (bytes.length % 64 !== 56) bytes.push(0);
+    for (let i2 = 7; i2 >= 0; i2--) bytes.push(i2 >= 4 ? 0 : bitLen >>> i2 * 8 & 255);
+    const H = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225];
+    const rotr = (x2, n) => x2 >>> n | x2 << 32 - n;
+    const W = new Array(64);
+    for (let off = 0; off < bytes.length; off += 64) {
+      for (let t = 0; t < 16; t++) {
+        const j = off + t * 4;
+        W[t] = (bytes[j] << 24 | bytes[j + 1] << 16 | bytes[j + 2] << 8 | bytes[j + 3]) >>> 0;
+      }
+      for (let t = 16; t < 64; t++) {
+        const s0 = rotr(W[t - 15], 7) ^ rotr(W[t - 15], 18) ^ W[t - 15] >>> 3;
+        const s1 = rotr(W[t - 2], 17) ^ rotr(W[t - 2], 19) ^ W[t - 2] >>> 10;
+        W[t] = W[t - 16] + s0 + W[t - 7] + s1 >>> 0;
+      }
+      let [a, b, c, d, e, f, g, h] = H;
+      for (let t = 0; t < 64; t++) {
+        const t1 = h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + (e & f ^ ~e & g) + K[t] + W[t] >>> 0;
+        const t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + (a & b ^ a & c ^ b & c) >>> 0;
+        h = g;
+        g = f;
+        f = e;
+        e = d + t1 >>> 0;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + t2 >>> 0;
+      }
+      H[0] = H[0] + a >>> 0;
+      H[1] = H[1] + b >>> 0;
+      H[2] = H[2] + c >>> 0;
+      H[3] = H[3] + d >>> 0;
+      H[4] = H[4] + e >>> 0;
+      H[5] = H[5] + f >>> 0;
+      H[6] = H[6] + g >>> 0;
+      H[7] = H[7] + h >>> 0;
+    }
+    return H.map((x2) => x2.toString(16).padStart(8, "0")).join("");
+  }
+  async function homeTagOf(id, subtle = globalThis.crypto && globalThis.crypto.subtle) {
+    if (!id) return null;
+    if (subtle) {
+      try {
+        const buf = await subtle.digest("SHA-256", new TextEncoder().encode(String(id)));
+        return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 12);
+      } catch (e) {
+      }
+    }
+    try {
+      return sha256Hex(id).slice(0, 12);
+    } catch (e) {
+      return null;
+    }
   }
 
   // src/unbind-errors.js
@@ -9234,6 +9487,123 @@ Cancel \u2014 keep using this browser only`
         })
       );
     }
+    // --- Help the community (1.20.0) -------------------------------------
+    // The database's testing requests, matched against this installation's
+    // own devices, firmware and bindings, here in the browser. Nothing about
+    // the installation is sent anywhere. One collapsed line on the Devices
+    // tab; nothing else nags.
+    async _helpLoad() {
+      if (this._helpDoc || this._helpLoading || this._helpError) return;
+      this._helpLoading = true;
+      try {
+        const [doc, open, dismissed] = await Promise.all([
+          fetch(OPPORTUNITIES_URL(CAPABILITY_DB_REPO), { cache: "no-store" }).then((r) => r.ok ? r.json() : Promise.reject(new Error(String(r.status)))),
+          this._storage.getItem(this._config.id, "help-open").catch(() => false),
+          this._storage.getItem(this._config.id, "help-dismissed").catch(() => null)
+        ]);
+        this._helpDoc = doc && Array.isArray(doc.opportunities) ? doc : { opportunities: [] };
+        this._helpOpen = open === true;
+        this._helpDismissed = new Set(Array.isArray(dismissed) ? dismissed.filter((x2) => typeof x2 === "string") : []);
+        this._helpHomeTag = await homeTagOf(installationId(this._installationIdFromIntegration));
+      } catch (e) {
+        this._helpError = true;
+      } finally {
+        this._helpLoading = false;
+      }
+      if (!this._fwFormats) this._fwLoadFormats();
+      if (this._view === "devices") this._renderHelpBanner();
+    }
+    /** A device's firmware as names the database might use: as reported, and read by the maker's numbering. */
+    _helpFirmwareNames(d) {
+      const f = this._fwOfIeee(d.ieee);
+      const out = /* @__PURE__ */ new Set();
+      for (const v of [f.sw_build_id, f.registry_sw_version]) {
+        if (!v) continue;
+        out.add(String(v));
+        const n = fileVersionInt(v);
+        const named2 = n != null && this._fwFormats ? formatName(this._fwFormats, d.manufacturer, n) : null;
+        if (named2) out.add(named2);
+      }
+      return [...out];
+    }
+    _helpMatches() {
+      if (!this._helpDoc) return [];
+      const devices = this._devices.filter((d) => d.device_type !== "Coordinator" && !this._isRemovedDevice(d.ieee) && d.manufacturer && d.model).map((d) => ({ ieee: normIeee(d.ieee), manufacturer: d.manufacturer, model: d.model, name: this._deviceLabel(d), firmware: this._helpFirmwareNames(d) }));
+      const members = (g) => this._bsGroupDevices(g).map((m) => normIeee(m.device.ieee));
+      const bindings = bindingsForMatching(this._bindings, members).map((b) => ({ ...b, sourceIeee: normIeee(b.sourceIeee), targetIeees: b.targetIeees.map(normIeee) }));
+      const key = (d) => d ? `${slugify(d.manufacturer)}/${slugify(d.model)}` : null;
+      const sharedPairs = /* @__PURE__ */ new Set();
+      for (const i2 of this._bsItems()) {
+        if (!i2.shared || !i2.source) continue;
+        const targets = i2.unit.mode === "direct" ? [i2.target] : (i2.members || []).map((m) => m.device);
+        for (const t of targets) if (t) sharedPairs.add(`${key(i2.source)}|${key(t)}|${i2.unit.mode}`);
+      }
+      return matchOpportunities(this._helpDoc.opportunities, devices, bindings, { dismissed: this._helpDismissed || /* @__PURE__ */ new Set(), homeTag: this._helpHomeTag || null, sharedPairs });
+    }
+    _renderHelpBanner() {
+      const el = this._q("#help-banner");
+      if (!el) return;
+      if (!this._helpDoc) {
+        el.style.display = "none";
+        if (this._loaded) this._helpLoad();
+        return;
+      }
+      const list2 = this._helpMatches();
+      if (!list2.length) {
+        el.style.display = "none";
+        el.innerHTML = "";
+        return;
+      }
+      const open = !!this._helpOpen;
+      const configured = list2.filter((m) => m.level === "configured").length;
+      const summary = `You could help the Zigbee community: ${list2.length} testing request${list2.length === 1 ? " matches" : "s match"} devices you have${configured ? `, ${configured} with a binding you've already set up` : ""}.`;
+      let lastLevel = null;
+      const items = list2.map((m) => {
+        const head = m.level !== lastLevel ? `<li class="help-level">${escapeHtml(LEVELS[m.level].title)} <span class="muted">\xB7 ${escapeHtml(LEVELS[m.level].hint)}</span></li>` : "";
+        lastLevel = m.level;
+        const src = m.devices[0];
+        return `${head}<li>
+          <div class="help-q">${escapeHtml(m.opp.question)}</div>
+          <div class="help-why muted">Why you: ${escapeHtml(m.why)}</div>
+          ${instructionFor(m) ? `<div class="help-why">${escapeHtml(instructionFor(m))}</div>` : ""}
+          <div class="help-actions">
+            <a class="btn btn-small btn-primary" href="${OPPORTUNITY_PAGE(m.opp.id)}" target="_blank" rel="noopener">What's needed</a>
+            ${m.level === "configured" && src ? `<button class="btn btn-small" data-help-binding="${escapeHtml(src.ieee)}" title="Open its bindings, where Share result is">Show the binding</button>` : ""}
+            <button class="btn btn-small" data-help-dismiss="${escapeHtml(m.opp.id)}" title="Don't show this request again">Not for me</button>
+          </div>
+        </li>`;
+      }).join("");
+      el.innerHTML = `<div class="help-row"><span class="help-summary">${escapeHtml(summary)}</span>
+        <button class="btn btn-small" id="btn-help-toggle" aria-expanded="${open}">${open ? "Hide" : "Show"}</button></div>
+      <div class="help-details" ${open ? "" : "hidden"}>
+        <p class="muted">Matched on this Home Assistant only, from the database's public list: your devices aren't sent anywhere. Taking part is optional, and a result that doesn't work is just as useful. Nothing here is a guarantee every prerequisite is met: each request says what it needs.</p>
+        <ul class="help-list">${items}</ul>
+      </div>`;
+      el.style.display = "";
+      const t = this._q("#btn-help-toggle");
+      if (t)
+        t.addEventListener("click", () => {
+          this._helpOpen = !this._helpOpen;
+          this._storage.setItem(this._config.id, "help-open", this._helpOpen).catch(() => {
+          });
+          this._renderHelpBanner();
+        });
+      this._qa("#help-banner [data-help-dismiss]").forEach(
+        (b) => b.addEventListener("click", () => {
+          if (!this._helpDismissed) this._helpDismissed = /* @__PURE__ */ new Set();
+          this._helpDismissed.add(b.dataset.helpDismiss);
+          this._storage.setItem(this._config.id, "help-dismissed", [...this._helpDismissed]).catch(() => {
+          });
+          this._renderHelpBanner();
+        })
+      );
+      this._qa("#help-banner [data-help-binding]").forEach(
+        (b) => b.addEventListener("click", () => {
+          this._tableSourceFilter = b.dataset.helpBinding;
+          this._switchView("table");
+        })
+      );
+    }
     _nameIfKnown(ieee) {
       const d = this._devices.find((x2) => normIeee(x2.ieee) === normIeee(ieee || ""));
       return d ? this._deviceLabel(d) : null;
@@ -9481,7 +9851,7 @@ Cancel \u2014 keep using this browser only`
           <select id="settings-snapshot">${choices.map((c) => `<option value="${escapeHtml(c.id)}" ${c.id === current || !current && c === choices[0] ? "selected" : ""}>${escapeHtml(c.label)}</option>`).join("")}</select></label>` : "";
       const targetPicker = s.mode === "apply" ? `<label class="settings-pick">Apply to:
             <select id="settings-target"><option value="">Choose a device\u2026</option>${this._settingsTargets().map(
-        ({ d, same }) => `<option value="${escapeHtml(normIeee(d.ieee))}" ${normIeee(d.ieee) === s.targetIeee ? "selected" : ""}>${escapeHtml(this._deviceLabel(d))}${same ? " (same model)" : d.model ? ` (${escapeHtml(d.model)})` : ""}</option>`
+        ({ d, same: same2 }) => `<option value="${escapeHtml(normIeee(d.ieee))}" ${normIeee(d.ieee) === s.targetIeee ? "selected" : ""}>${escapeHtml(this._deviceLabel(d))}${same2 ? " (same model)" : d.model ? ` (${escapeHtml(d.model)})` : ""}</option>`
       ).join("")}</select></label>` : "";
       let main = "";
       if (s.loading) main = `<p class="muted">${s.results === null && s.plan ? "Writing and checking\u2026" : "Reading the device\u2026"}</p>`;
@@ -9644,6 +10014,11 @@ Cancel \u2014 keep using this browser only`
     }
     _bsFwKey(f) {
       return f && (f.sw_build_id || f.registry_sw_version) || "?";
+    }
+    /** No "Does it work?" for this item: refused, or a technical binding
+     *  (Identify and similar) with no control function to try (1.20.1). */
+    _bsNoAnswer(i2) {
+      return i2.accepted === "refused" || noControlFunction(i2.unit.clusters);
     }
     /** Every control binding to another device or group, as a shareable item. */
     _bsItems() {
@@ -9897,7 +10272,7 @@ Cancel \u2014 keep using this browser only`
         }
       }
       const n = [...dr.include.values()].filter(Boolean).length;
-      const missing = dr.items.filter((i2) => dr.include.get(i2.mkey) && i2.accepted !== "refused" && !dr.answers.get(i2.mkey)).length;
+      const missing = dr.items.filter((i2) => dr.include.get(i2.mkey) && !this._bsNoAnswer(i2) && !dr.answers.get(i2.mkey)).length;
       const line = this._q("#bshare-missing");
       if (line) {
         line.hidden = !missing;
@@ -9943,19 +10318,19 @@ Cancel \u2014 keep using this browser only`
           const selfBound = !!(i2.target && i2.source && normIeee(i2.target.ieee) === normIeee(i2.source.ieee));
           const odd = i2.accepted === "refused" ? null : contradiction(i2.seen, dr.answers.get(i2.mkey), selfBound);
           const oddHtml = `<div class="bshare-odd" data-bs-odd="${escapeHtml(i2.mkey)}"${odd ? "" : " hidden"}>${odd ? `\u26A0 ${escapeHtml(odd)}` : ""}</div>`;
-          const needs = i2.accepted !== "refused" && dr.include.get(i2.mkey) && !dr.answers.get(i2.mkey);
+          const needs = !this._bsNoAnswer(i2) && dr.include.get(i2.mkey) && !dr.answers.get(i2.mkey);
           const evidence = i2.accepted === "refused" ? `<span class="bs-tag bs-refused" title="A bind through this card: the device answered and didn't store it">Refused by the device</span>` : `<span class="bs-tag bs-accepted" title="It's in the device's own binding table">Accepted by the device</span>`;
           return `<tr>
               <td><input type="checkbox" data-bs-inc="${escapeHtml(i2.mkey)}"${dr.include.get(i2.mkey) ? " checked" : ""}></td>
               <td><strong>${escapeHtml(this._deviceLabel(i2.source))}</strong> <span class="muted">(ep ${i2.unit.sourceEndpoint})</span> \u2192 ${escapeHtml(this._bsTargetLabel(i2))}
                 <div class="muted">${escapeHtml(i2.unit.clusters.map((c) => clusterName(c)).join(", "))}${i2.target ? ` \xB7 ${escapeHtml(modelOf(i2.target))}` : ""}${i2.shared ? ` \xB7 shared before (${escapeHtml(WORKS_TEXT[i2.shared.works] || "")})` : ""}</div>${seen}${oddHtml}</td>
               <td>${evidence}</td>
-              <td>${i2.accepted === "refused" ? "" : `<select aria-label="Does it work?" data-bs-works="${escapeHtml(i2.mkey)}" class="bshare-ans bshare-ans-${escapeHtml(dr.answers.get(i2.mkey) || "none")}${needs ? " bshare-needs" : ""}">${options(i2)}</select>`}</td>
+              <td>${i2.accepted === "refused" ? "" : noControlFunction(i2.unit.clusters) ? `<span class="muted small" title="Identify and similar don't let one device operate another, so there's nothing to try. It's shared as accepted only, and isn't counted as working.">Technical binding: nothing to try</span>` : `<select aria-label="Does it work?" data-bs-works="${escapeHtml(i2.mkey)}" class="bshare-ans bshare-ans-${escapeHtml(dr.answers.get(i2.mkey) || "none")}${needs ? " bshare-needs" : ""}">${options(i2)}</select>`}</td>
             </tr>`;
         }).join("")}</tbody></table></div>`
       ).join("");
       const n = [...dr.include.values()].filter(Boolean).length;
-      const missing = dr.items.filter((i2) => dr.include.get(i2.mkey) && i2.accepted !== "refused" && !dr.answers.get(i2.mkey)).length;
+      const missing = dr.items.filter((i2) => dr.include.get(i2.mkey) && !this._bsNoAnswer(i2) && !dr.answers.get(i2.mkey)).length;
       body.innerHTML = `<div class="flow">
       ${dr.reshare === "copy" ? `<div class="flow-result flow-result-info"><strong>Sharing again:</strong> version 1.18.2 could fail to copy a long report, so it may never have reached GitHub.
         Your earlier answers are filled in. Sharing again replaces them: nothing is counted twice.</div>` : dr.reshare ? `<div class="flow-result flow-result-info"><strong>Why we're asking again:</strong> ${PRODUCT.name} now records each device's setup with a binding
@@ -10254,7 +10629,8 @@ Cancel \u2014 keep using this browser only`
       const reportItems = chosen.map((i2) => ({
         ...i2,
         reportId: i2.shared && i2.shared.id || dr.ids && dr.ids.get(i2.mkey) || randomId2(),
-        works: dr.answers.get(i2.mkey),
+        // A technical binding has nothing to try: shared as accepted only (1.20.1).
+        works: noControlFunction(i2.unit.clusters) ? null : dr.answers.get(i2.mkey),
         how: dr.how,
         sourceSetup: setupOf(i2.source),
         targetSetup: i2.target ? setupOf(i2.target) : null,
@@ -18564,6 +18940,7 @@ From ${nameOf(this._meshSnapshot[h.from] ? h.from : h.to)}'s tables, read ${relT
       const head = this._q("#devices-thead-row");
       if (!wrap || !head) return;
       this._renderOtaBanner();
+      this._renderHelpBanner();
       if (!this._deviceColumns) this._deviceColumns = defaultColumns();
       const cols = visibleColumns(this._deviceColumns, this._deviceColumnsHave());
       const ids2 = cols.map((c) => c.id);
